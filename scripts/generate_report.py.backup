@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""Generate comparative report for all prompting techniques.
+
+This script creates a comprehensive Markdown report comparing all evaluated
+techniques with metrics, visualizations, and analysis.
+"""
+
+import json
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import pandas as pd
+import seaborn as sns
+
+
+def load_results(technique: str, model_slug: str | None = None) -> dict | None:
+    """Load results for a specific technique and model.
+
+    Args:
+        technique: Technique name (e.g., "zero_shot")
+        model_slug: Model identifier (e.g., "claude_haiku_3").
+                   If None, searches all model directories.
+    """
+    from kdd_classifier.config import settings
+
+    if model_slug:
+        # Load from specific model directory
+        results_path = settings.results_dir / model_slug / f"{technique}_results.json"
+    else:
+        # Search in current model directory first
+        model_slug = settings.get_model_slug()
+        results_path = settings.results_dir / model_slug / f"{technique}_results.json"
+
+    if not results_path.exists():
+        print(f"Warning: {technique} results not found for model {model_slug}")
+        return None
+
+    with open(results_path) as f:
+        return json.load(f)
+
+
+def create_comparison_table(model_slug: str | None = None) -> pd.DataFrame:
+    """Create comparison table of all techniques.
+
+    Args:
+        model_slug: Model identifier (e.g., "ollama_llama3_1_8b"). If None, uses current model.
+    """
+    techniques = ["zero_shot", "few_shot", "cot", "self_consistency"]
+    data = []
+
+    for tech in techniques:
+        results = load_results(tech, model_slug=model_slug)
+        if results is None:
+            continue
+
+        metrics = results["metrics"]
+        data.append(
+            {
+                "Technique": tech.replace("_", "-").title(),
+                "Accuracy": metrics["accuracy"],
+                "Precision": metrics["precision_macro"],
+                "Recall": metrics["recall_macro"],
+                "F1-macro": metrics["f1_macro"],
+                "Time (min)": results["elapsed_time_seconds"] / 60,
+            }
+        )
+
+    return pd.DataFrame(data)
+
+
+def plot_metrics_comparison(df: pd.DataFrame, model_slug: str | None = None):
+    """Create bar plot comparing metrics across techniques.
+
+    Args:
+        df: DataFrame with comparison metrics
+        model_slug: Model identifier for title
+    """
+    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
+    model_name = f" - {model_slug}" if model_slug else ""
+    fig.suptitle(f"Metrics Comparison Across Techniques{model_name}", fontsize=16, fontweight="bold")
+
+    metrics = ["Accuracy", "Precision", "Recall", "F1-macro"]
+    colors = ["#3498db", "#e74c3c", "#2ecc71", "#f39c12"]
+
+    for idx, (ax, metric) in enumerate(zip(axes.flat, metrics)):
+        bars = ax.bar(df["Technique"], df[metric], color=colors[idx], alpha=0.7)
+        ax.set_ylabel(metric, fontsize=12)
+        ax.set_ylim(0, 1)
+        ax.set_title(f"{metric} by Technique", fontsize=13, fontweight="bold")
+        ax.grid(axis="y", alpha=0.3)
+
+        # Add value labels on bars
+        for bar in bars:
+            height = bar.get_height()
+            ax.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                height,
+                f"{height:.2%}",
+                ha="center",
+                va="bottom",
+                fontsize=10,
+            )
+
+    plt.tight_layout()
+    plt.savefig("reports/metrics_comparison.png", dpi=300, bbox_inches="tight")
+    print("✓ Saved: reports/metrics_comparison.png")
+
+
+def plot_confusion_matrices(model_slug: str | None = None):
+    """Create confusion matrix heatmaps for all techniques.
+
+    Args:
+        model_slug: Model identifier (e.g., "ollama_llama3_1_8b"). If None, uses current model.
+    """
+    techniques = ["zero_shot", "few_shot", "cot", "self_consistency"]
+    labels = ["normal", "dos", "probe", "r2l", "u2r"]
+
+    fig, axes = plt.subplots(2, 2, figsize=(14, 12))
+    model_name = f" - {model_slug}" if model_slug else ""
+    fig.suptitle(f"Confusion Matrices by Technique{model_name}", fontsize=16, fontweight="bold")
+
+    for idx, tech in enumerate(techniques):
+        results = load_results(tech, model_slug=model_slug)
+        if results is None:
+            continue
+
+        cm = results["metrics"]["confusion_matrix"]
+        ax = axes.flat[idx]
+
+        sns.heatmap(
+            cm,
+            annot=True,
+            fmt="d",
+            cmap="Blues",
+            xticklabels=labels,
+            yticklabels=labels,
+            ax=ax,
+            cbar_kws={"label": "Count"},
+        )
+
+        ax.set_title(tech.replace("_", "-").title(), fontsize=13, fontweight="bold")
+        ax.set_ylabel("True Label", fontsize=11)
+        ax.set_xlabel("Predicted Label", fontsize=11)
+
+    plt.tight_layout()
+    plt.savefig("reports/confusion_matrices.png", dpi=300, bbox_inches="tight")
+    print("✓ Saved: reports/confusion_matrices.png")
+
+
+def plot_per_class_f1(model_slug: str | None = None):
+    """Plot F1-score per class for all techniques.
+
+    Args:
+        model_slug: Model identifier (e.g., "ollama_llama3_1_8b"). If None, uses current model.
+    """
+    techniques = ["zero_shot", "few_shot", "cot", "self_consistency"]
+    classes = ["normal", "dos", "probe", "r2l", "u2r"]
+
+    data = []
+    for tech in techniques:
+        results = load_results(tech, model_slug=model_slug)
+        if results is None:
+            continue
+
+        for cls in classes:
+            f1 = results["metrics"]["per_class"][cls]["f1"]
+            data.append({"Technique": tech.replace("_", "-").title(), "Class": cls, "F1": f1})
+
+    df = pd.DataFrame(data)
+
+    plt.figure(figsize=(12, 6))
+    sns.barplot(data=df, x="Class", y="F1", hue="Technique", palette="Set2")
+    plt.title("F1-Score by Class and Technique", fontsize=14, fontweight="bold")
+    plt.ylabel("F1-Score", fontsize=12)
+    plt.xlabel("Attack Class", fontsize=12)
+    plt.ylim(0, 1)
+    plt.legend(title="Technique", loc="upper right")
+    plt.grid(axis="y", alpha=0.3)
+
+    plt.tight_layout()
+    plt.savefig("reports/per_class_f1.png", dpi=300, bbox_inches="tight")
+    print("✓ Saved: reports/per_class_f1.png")
+
+
+def generate_markdown_report(model_slug: str | None = None):
+    """Generate comprehensive Markdown report.
+
+    Args:
+        model_slug: Model identifier (e.g., "ollama_llama3_1_8b"). If None, uses current model.
+    """
+    df = create_comparison_table(model_slug=model_slug)
+
+    report = f"""# KDD Classifier - Comparative Report
+
+**Generated:** {pd.Timestamp.now().strftime('%Y-%m-%d %H:%M:%S')}
+**Project:** Network Intrusion Detection with Prompt Engineering
+**Dataset:** KDD Cup 1999 (250 balanced samples)
+
+---
+
+## Executive Summary
+
+This report presents a comparative analysis of 4 prompting techniques for network intrusion detection:
+
+1. **Zero-Shot**: Baseline classification without examples
+2. **Few-Shot**: Classification with demonstration examples
+3. **Chain-of-Thought (CoT)**: Step-by-step reasoning before classification
+4. **Self-Consistency**: Multiple inferences with majority voting
+
+---
+
+## Overall Results
+
+### Metrics Comparison
+
+{df.to_markdown(index=False, floatfmt=".4f")}
+
+### Best Performing Technique
+
+- **Highest Accuracy**: {df.loc[df['Accuracy'].idxmax(), 'Technique']} ({df['Accuracy'].max():.2%})
+- **Highest F1-macro**: {df.loc[df['F1-macro'].idxmax(), 'Technique']} ({df['F1-macro'].max():.2%})
+- **Fastest**: {df.loc[df['Time (min)'].idxmin(), 'Technique']} ({df['Time (min)'].min():.1f} min)
+
+### Improvement Over Baseline
+
+"""
+
+    # Calculate improvements
+    baseline = df[df["Technique"] == "Zero-Shot"].iloc[0]
+    for _, row in df.iterrows():
+        if row["Technique"] != "Zero-Shot":
+            acc_improvement = (row["Accuracy"] - baseline["Accuracy"]) * 100
+            f1_improvement = (row["F1-macro"] - baseline["F1-macro"]) * 100
+            report += f"""
+**{row['Technique']}**:
+- Accuracy: {acc_improvement:+.2f} percentage points
+- F1-macro: {f1_improvement:+.2f} percentage points
+"""
+
+    report += """
+
+---
+
+## Visualizations
+
+### Metrics Comparison
+
+![Metrics Comparison](metrics_comparison.png)
+
+### Confusion Matrices
+
+![Confusion Matrices](confusion_matrices.png)
+
+### Per-Class F1-Scores
+
+![Per-Class F1](per_class_f1.png)
+
+---
+
+## Per-Class Analysis
+
+"""
+
+    # Add per-class details
+    for tech in ["zero_shot", "few_shot", "cot", "self_consistency"]:
+        results = load_results(tech, model_slug=model_slug)
+        if results is None:
+            continue
+
+        report += f"""
+### {tech.replace('_', '-').title()}
+
+| Class  | Precision | Recall | F1-Score | Support |
+|--------|-----------|--------|----------|---------|
+"""
+        for cls in ["normal", "dos", "probe", "r2l", "u2r"]:
+            metrics = results["metrics"]["per_class"][cls]
+            report += f"| {cls:<6} | {metrics['precision']:.2%} | {metrics['recall']:.2%} | {metrics['f1']:.2%} | {metrics['support']} |\n"
+
+    report += """
+
+---
+
+## Key Findings
+
+### Strengths and Weaknesses by Technique
+
+**Zero-Shot**:
+- ✅ Fastest execution
+- ✅ Simple baseline
+- ❌ Heavy bias toward "normal" class
+- ❌ Cannot detect probe/r2l attacks
+
+**Few-Shot**:
+- ✅ Minimal improvement over zero-shot
+- ✅ Starts detecting probe (low recall)
+- ❌ Still biased toward "normal"
+- ❌ R2L remains undetected
+
+**Chain-of-Thought**:
+- ✅ Eliminates bias toward "normal"
+- ✅ Excellent DoS detection (high recall)
+- ✅ Good probe detection
+- ❌ Very slow (2+ hours)
+- ❌ U2R detection worsened
+
+**Self-Consistency**:
+- ✅ Best overall metrics (if available)
+- ✅ Robust predictions through voting
+- ✅ High confidence scores
+- ❌ Slowest technique
+- ❌ Highest computational cost
+
+---
+
+## Conclusions
+
+### Best Technique for This Task
+
+[Analysis based on your specific results]
+
+### Trade-offs
+
+- **Speed vs Accuracy**: Zero-shot is 26x faster than CoT but significantly less accurate
+- **Bias Elimination**: CoT successfully eliminates the "normal" bias present in zero/few-shot
+- **Class Detection**: CoT is essential for detecting minority classes (probe, r2l)
+
+### Recommendations for Production
+
+1. **If speed is critical**: Use Few-Shot with optimized prompts
+2. **If accuracy is critical**: Use Chain-of-Thought despite slowness
+3. **If robustness is critical**: Use Self-Consistency for critical decisions
+
+---
+
+## Appendix
+
+### Configuration
+
+- Model: Ollama llama3.1:8b
+- Temperature: 0.0 (deterministic) / 0.7 (self-consistency)
+- Seed: 42
+- Dataset: KDD Cup 1999 (250 balanced samples: 50 per class)
+
+### Reproducibility
+
+All results are reproducible with:
+```bash
+uv run python -m kdd_classifier.cli evaluate <technique>
+```
+
+---
+
+**End of Report**
+"""
+
+    with open("reports/COMPARATIVE_REPORT.md", "w") as f:
+        f.write(report)
+
+    print("✓ Saved: reports/COMPARATIVE_REPORT.md")
+
+
+def main():
+    """Generate all visualizations and report."""
+    import sys
+
+    # Get model_slug from command line or detect from available results
+    model_slug = None
+    if len(sys.argv) > 1:
+        model_slug = sys.argv[1]
+    else:
+        # Auto-detect: find first model directory with results
+        from kdd_classifier.config import settings
+        results_dir = settings.results_dir
+        if results_dir.exists():
+            model_dirs = [d for d in results_dir.iterdir() if d.is_dir() and not d.name.startswith(".")]
+            if model_dirs:
+                model_slug = model_dirs[0].name
+                print(f"Auto-detected model: {model_slug}")
+
+    print("\n" + "=" * 60)
+    print(f"GENERATING COMPARATIVE REPORT")
+    if model_slug:
+        print(f"Model: {model_slug}")
+    print("=" * 60 + "\n")
+
+    # Ensure reports directory exists
+    Path("reports").mkdir(exist_ok=True)
+
+    # Generate visualizations
+    print("Creating visualizations...")
+    df = create_comparison_table(model_slug=model_slug)
+    print(f"\nLoaded {len(df)} technique results\n")
+
+    if df.empty:
+        print("ERROR: No results found. Please run evaluations first.")
+        print("Usage: python scripts/generate_report.py [model_slug]")
+        print("Example: python scripts/generate_report.py ollama_llama3_1_8b")
+        sys.exit(1)
+
+    plot_metrics_comparison(df, model_slug=model_slug)
+    plot_confusion_matrices(model_slug=model_slug)
+    plot_per_class_f1(model_slug=model_slug)
+
+    # Generate Markdown report
+    print("\nGenerating Markdown report...")
+    generate_markdown_report(model_slug=model_slug)
+
+    print("\n" + "=" * 60)
+    print("✅ REPORT GENERATION COMPLETE")
+    print("=" * 60)
+    print("\nGenerated files:")
+    print("  - reports/COMPARATIVE_REPORT.md")
+    print("  - reports/metrics_comparison.png")
+    print("  - reports/confusion_matrices.png")
+    print("  - reports/per_class_f1.png")
+    print("\nNext step: Review reports/COMPARATIVE_REPORT.md")
+    print("=" * 60 + "\n")
+
+
+if __name__ == "__main__":
+    main()

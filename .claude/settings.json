@@ -1,0 +1,65 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [[ \"$CLAUDE_FILE_PATHS\" =~ \\.py$ ]]; then uv run ruff format \"$CLAUDE_FILE_PATHS\" 2>/dev/null && uv run ruff check --fix \"$CLAUDE_FILE_PATHS\" 2>/dev/null || true; fi"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [[ \"$CLAUDE_TOOL_INPUT\" == *\"rm -rf\"* ]] || [[ \"$CLAUDE_TOOL_INPUT\" == *\"sudo\"* ]]; then echo 'BLOCKED: Dangerous command detected' && exit 1; fi"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo '🔐 KDD Classifier Project - Prompt Engineering Practice' && echo '📚 Master AI + Cybersecurity - UCAM Módulo 8' && echo '' && if [ -f src/kdd_classifier/config.py ]; then uv run python -c 'from kdd_classifier.config import settings; print(f\"✓ Model: {settings.model_name}\"); print(f\"✓ Seed: {settings.seed}\")' 2>/dev/null || echo '⚠️  Run /setup to initialize project'; else echo '⚠️  Run /setup to initialize project'; fi"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "allow": [
+      "Read",
+      "Write",
+      "Edit",
+      "Bash(uv *)",
+      "Bash(python *)",
+      "Bash(gh *)",
+      "Bash(git *)",
+      "Bash(ollama *)",
+      "Bash(mkdir *)",
+      "Bash(cat *)",
+      "Bash(ls *)",
+      "Bash(echo *)",
+      "Bash(grep *)",
+      "Bash(head *)",
+      "Bash(tail *)",
+      "Bash(wc *)",
+      "Bash(cd *)",
+      "Bash(pwd)",
+      "Bash(tree *)"
+    ],
+    "deny": [
+      "Bash(rm -rf *)",
+      "Bash(sudo *)",
+      "Bash(curl * | sh)",
+      "Bash(wget * | sh)"
+    ]
+  }
+}
